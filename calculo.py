@@ -1,6 +1,14 @@
+from datetime import datetime
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 from matplotlib.colors import ListedColormap, BoundaryNorm
+from matplotlib.patches import Patch
+from matplotlib.lines import Line2D
+from matplotlib.animation import FuncAnimation, PillowWriter, FFMpegWriter
 
 
 # Estados
@@ -246,6 +254,7 @@ def registro_actual(sim):
         "tiempo_h": sim["paso"] * minutos_por_paso / 60,
         **contar(sim["caja"]),
         "conc_media": float(sim["concentracion"].mean()),
+        "conc_max": float(sim["concentracion"].max()),
         "mutaciones_acum": sim["mutaciones"],          # eventos acumulados desde t = 0
         "transferencias_acum": sim["transferencias"],
     }
@@ -394,6 +403,347 @@ def mostrar_resultados(sim, desde_paso):
 
 
 # ---------------------------------------------------------------------------
+# Registro (pandas) y gráficas
+# ---------------------------------------------------------------------------
+
+CARPETA_RESULTADOS = Path(__file__).parent / "resultados"
+
+# Colores: azul = sensibles, naranja = resistentes (paleta validada para daltonismo)
+COLOR_SENSIBLE = "#2a78d6"
+COLOR_RESISTENTE = "#eb6834"
+COLOR_TINTA = "#0b0b0b"
+COLOR_TINTA_2 = "#52514e"
+COLOR_TENUE = "#898781"
+COLOR_REJILLA = "#e1e0d9"
+COLOR_EJE = "#c3c2b7"
+
+
+def historial_a_dataframe(sim):
+    # Convierte el historial (lista de diccionarios) en una tabla de pandas
+    df = pd.DataFrame(sim["historial"])
+
+    df["poblacion_total"] = df["sensibles"] + df["resistentes"]
+    # Si no queda ninguna bacteria la fracción no está definida (queda vacía/NaN)
+    df["fraccion_resistentes"] = df["resistentes"] / df["poblacion_total"].where(df["poblacion_total"] > 0)
+
+    # Dosis aplicada en cada paso (0 si no se aplicó nada)
+    df["dosis_aplicada"] = 0.0
+    for paso, dosis, _ in sim["dosis_aplicadas"]:
+        df.loc[df["paso"] == paso, "dosis_aplicada"] += dosis
+
+    return df.set_index("paso")
+
+
+def guardar_resultados(sim, carpeta=CARPETA_RESULTADOS):
+    # Guarda la tabla (CSV) y las gráficas (PNG) con la fecha y hora en el nombre
+    carpeta.mkdir(exist_ok=True)
+    marca = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    ruta_csv = carpeta / f"simulacion_{marca}.csv"
+    historial_a_dataframe(sim).to_csv(ruta_csv, encoding="utf-8-sig")  # utf-8-sig: Excel lee bien los acentos
+
+    ruta_png = carpeta / f"graficas_{marca}.png"
+    fig = graficar(sim)
+    fig.savefig(ruta_png, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+    return ruta_csv, ruta_png
+
+
+def _estilo_panel(ax, titulo, etiqueta_y):
+    # Rejilla y ejes discretos para que destaquen los datos
+    ax.set_title(titulo, loc="left", fontsize=11, color=COLOR_TINTA, pad=8)
+    ax.set_ylabel(etiqueta_y, color=COLOR_TINTA_2, fontsize=9)
+    ax.grid(True, axis="y", color=COLOR_REJILLA, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for lado in ("top", "right"):
+        ax.spines[lado].set_visible(False)
+    for lado in ("left", "bottom"):
+        ax.spines[lado].set_color(COLOR_EJE)
+    ax.tick_params(colors=COLOR_TENUE, labelsize=8)
+
+
+def _leyenda(ax):
+    # Leyenda en la línea del título (a la derecha), para no tapar los datos
+    ax.legend(loc="lower right", bbox_to_anchor=(1, 1), frameon=False, fontsize=8.5,
+              ncol=2, labelcolor=COLOR_TINTA_2, borderaxespad=0.3)
+
+
+def _marcar_dosis(ax, df):
+    # Línea vertical punteada en cada momento en que se aplicó antibiótico
+    for t in df.loc[df["dosis_aplicada"] > 0, "tiempo_h"]:
+        ax.axvline(t, color=COLOR_TENUE, linestyle=":", linewidth=1)
+
+
+def graficar(sim):
+    df = historial_a_dataframe(sim)
+    t = df["tiempo_h"]
+    t_fin = t.iloc[-1]
+
+    fig, ejes = plt.subplots(4, 1, figsize=(9, 11), sharex=True,
+                             gridspec_kw={"height_ratios": [3, 2, 2, 1.5]})
+    fig.patch.set_facecolor("#fcfcfb")
+    ax_pob, ax_frac, ax_conc, ax_ev = ejes
+
+    # 1) Poblaciones N_s(t) y N_r(t)
+    ax_pob.plot(t, df["sensibles"], color=COLOR_SENSIBLE, linewidth=2, label="Sensibles $N_s(t)$")
+    ax_pob.plot(t, df["resistentes"], color=COLOR_RESISTENTE, linewidth=2, label="Resistentes $N_r(t)$")
+    ax_pob.axhline(capacidad_maxima, color=COLOR_TENUE, linestyle="--", linewidth=1)
+    ax_pob.text(t_fin, capacidad_maxima, f"capacidad máxima ({capacidad_maxima})", ha="right",
+                va="bottom", fontsize=8, color=COLOR_TENUE)
+    # Etiquetas directas al final de cada curva
+    for col, color in (("sensibles", COLOR_SENSIBLE), ("resistentes", COLOR_RESISTENTE)):
+        ax_pob.annotate(f"{df[col].iloc[-1]}", (t_fin, df[col].iloc[-1]), xytext=(4, 0),
+                        textcoords="offset points", va="center", fontsize=8, color=COLOR_TINTA_2)
+    ax_pob.set_ylim(0, capacidad_maxima * 1.08)
+    _leyenda(ax_pob)
+    _estilo_panel(ax_pob, "Número de bacterias en el tiempo", "Bacterias")
+    _marcar_dosis(ax_pob, df)
+
+    # 2) Fracción de resistentes
+    ax_frac.plot(t, 100 * df["fraccion_resistentes"], color=COLOR_RESISTENTE, linewidth=2)
+    ax_frac.set_ylim(0, 105)
+    ax_frac.yaxis.set_major_formatter(lambda v, _: f"{v:.0f}%")
+    _estilo_panel(ax_frac, "Fracción de resistentes  $N_r / (N_s + N_r)$", "Resistentes")
+    _marcar_dosis(ax_frac, df)
+
+    # 3) Antibiótico y concentraciones críticas (escala logarítmica: los umbrales difieren ~60 veces)
+    crit_s = concentracion_critica(prob_reproduccion_sensible, CMI_SENSIBLE)
+    crit_r = concentracion_critica(prob_reproduccion_resistente, CMI_RESISTENTE)
+    if df["conc_max"].max() > 0:
+        ax_conc.plot(t, df["conc_max"].where(df["conc_max"] > 0), color=COLOR_TINTA, linewidth=2,
+                     label="Máxima en la caja")
+        ax_conc.plot(t, df["conc_media"].where(df["conc_media"] > 0), color=COLOR_TINTA_2,
+                     linewidth=1.5, linestyle="--", label="Media")
+        ax_conc.set_yscale("log")
+        piso = min(crit_s, df.loc[df["conc_media"] > 0, "conc_media"].min()) / 2
+        ax_conc.set_ylim(piso, max(crit_r, df["conc_max"].max()) * 2)
+        _leyenda(ax_conc)
+    else:
+        ax_conc.set_yscale("log")
+        ax_conc.set_ylim(crit_s / 2, crit_r * 2)
+        ax_conc.text(0.5, 0.5, "Sin antibiótico", transform=ax_conc.transAxes,
+                     ha="center", va="center", fontsize=10, color=COLOR_TENUE)
+    for valor, color, nombre in ((crit_s, COLOR_SENSIBLE, "sensibles"), (crit_r, COLOR_RESISTENTE, "resistentes")):
+        ax_conc.axhline(valor, color=color, linestyle=(0, (5, 3)), linewidth=1.2)
+        ax_conc.text(t_fin, valor, f" crítica {nombre}\n {valor:.3g} µg/mL", va="center",
+                     fontsize=7.5, color=COLOR_TINTA_2)
+    ax_conc.yaxis.set_major_formatter(lambda v, _: f"{v:g}")
+    _estilo_panel(ax_conc, "Eritromicina en el agar", "µg/mL (log)")
+    _marcar_dosis(ax_conc, df)
+
+    # 4) Eventos acumulados de adquisición de resistencia
+    ax_ev.step(t, df["mutaciones_acum"], where="post", color=COLOR_TINTA, linewidth=2, label="Mutación")
+    ax_ev.step(t, df["transferencias_acum"], where="post", color=COLOR_TENUE, linewidth=2,
+               linestyle="--", label="Transferencia")
+    ax_ev.set_ylim(0, max(1, df["mutaciones_acum"].max(), df["transferencias_acum"].max()) * 1.15)
+    ax_ev.yaxis.set_major_locator(MaxNLocator(integer=True))
+    _leyenda(ax_ev)
+    _estilo_panel(ax_ev, "Nuevas resistentes acumuladas", "Eventos")
+    _marcar_dosis(ax_ev, df)
+    ax_ev.set_xlabel("Tiempo (h)   ·   líneas punteadas verticales = dosis de antibiótico",
+                     color=COLOR_TINTA_2, fontsize=9)
+    ax_ev.set_xlim(0, t_fin * 1.12 if t_fin > 0 else 1)  # espacio para etiquetas a la derecha
+
+    for ax in ejes:
+        ax.set_facecolor("#fcfcfb")
+
+    fig.suptitle(f"Simulación de resistencia a eritromicina · {t_fin:.1f} h",
+                 x=0.02, ha="left", fontsize=13, color=COLOR_TINTA)
+    fig.tight_layout()
+    return fig
+
+
+# ---------------------------------------------------------------------------
+# Visualización de la caja de Petri (imagen, mosaico y video)
+# ---------------------------------------------------------------------------
+
+COLOR_AGAR = "#ece6d6"   # espacio vacío: color del agar
+
+# Cada estado de la celda (0, 1, 2) se pinta con un color fijo
+MAPA_COLORES = ListedColormap([COLOR_AGAR, COLOR_SENSIBLE, COLOR_RESISTENTE])
+NORMA_COLORES = BoundaryNorm([-0.5, 0.5, 1.5, 2.5], MAPA_COLORES.N)
+
+LEYENDA_CAJA = [
+    Patch(facecolor=COLOR_AGAR, edgecolor=COLOR_EJE, label="Vacío (agar)"),
+    Patch(facecolor=COLOR_SENSIBLE, label="Sensible"),
+    Patch(facecolor=COLOR_RESISTENTE, label="Resistente"),
+]
+
+
+
+def leyenda_caja(sim):
+    # Si en algún momento hubo antibiótico no uniforme (disco), se explican los contornos
+    elementos = list(LEYENDA_CAJA)
+    if any(c.max() - c.min() > 1e-9 for c in sim["concentraciones"]):
+        elementos += [
+            Line2D([], [], color=COLOR_SENSIBLE, linestyle="--", label="Límite letal sensibles"),
+            Line2D([], [], color=COLOR_RESISTENTE, linestyle="--", label="Límite letal resistentes"),
+        ]
+    return elementos
+
+
+MAX_CUADROS_VIDEO = 120   # si hay más pasos, se toman cuadros espaciados
+CUADROS_POR_SEGUNDO = 8
+
+
+def dibujar_caja(ax, caja):
+    # Dibuja la matriz con 3 colores y devuelve la imagen (para actualizarla en el video)
+    imagen = ax.imshow(caja, cmap=MAPA_COLORES, norm=NORMA_COLORES, interpolation="nearest")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for lado in ax.spines.values():
+        lado.set_color(COLOR_EJE)
+    return imagen
+
+
+def dibujar_umbrales(ax, concentracion):
+    # Si el antibiótico NO es uniforme (modo disco), dibuja el contorno donde la
+    # concentración es igual a la crítica de cada tipo: dentro de ese contorno es letal
+    if concentracion.max() - concentracion.min() < 1e-9:
+        return []
+    contornos = []
+    for prob, cmi, color in ((prob_reproduccion_sensible, CMI_SENSIBLE, COLOR_SENSIBLE),
+                             (prob_reproduccion_resistente, CMI_RESISTENTE, COLOR_RESISTENTE)):
+        critica = concentracion_critica(prob, cmi)
+        if concentracion.min() < critica < concentracion.max():
+            contornos.append(ax.contour(concentracion, levels=[critica], colors=[color],
+                                        linewidths=1.5, linestyles="--"))
+    return contornos
+
+
+def texto_instante(sim, indice):
+    r = sim["historial"][indice]
+    return (f"t = {r['tiempo_h']:.1f} h   ·   S = {r['sensibles']}   R = {r['resistentes']}   "
+            f"·   antibiótico = {r['conc_media']:.2f} µg/mL")
+
+
+def mostrar_caja(sim):
+    # Imagen del estado actual de la caja
+    fig, ax = plt.subplots(figsize=(6.5, 7))
+    fig.patch.set_facecolor("#fcfcfb")
+    dibujar_caja(ax, sim["caja"])
+    dibujar_umbrales(ax, sim["concentracion"])
+    ax.set_title(texto_instante(sim, -1), fontsize=9, color=COLOR_TINTA_2)
+    ax.legend(handles=leyenda_caja(sim), loc="upper center", bbox_to_anchor=(0.5, -0.02),
+              ncol=3, frameon=False, fontsize=9)
+    fig.suptitle("Caja de Petri: estado actual", fontsize=13, color=COLOR_TINTA)
+    fig.tight_layout()
+    return fig
+
+
+def mosaico_caja(sim, n_instantes=6):
+    # Varios instantes de la caja en una sola imagen (útil para el reporte impreso)
+    total = len(sim["estados"])
+    indices = sorted(set(np.linspace(0, total - 1, n_instantes).round().astype(int)))
+
+    columnas_m = 3
+    filas_m = int(np.ceil(len(indices) / columnas_m))
+    fig, ejes = plt.subplots(filas_m, columnas_m, figsize=(11, 4.2 * filas_m + 0.8),
+                             layout="constrained")
+    fig.patch.set_facecolor("#fcfcfb")
+    ejes = np.atleast_1d(ejes).ravel()
+
+    for ax, k in zip(ejes, indices):
+        r = sim["historial"][k]
+        dibujar_caja(ax, sim["estados"][k])
+        dibujar_umbrales(ax, sim["concentraciones"][k])
+        ax.set_title(f"t = {r['tiempo_h']:.1f} h\nS = {r['sensibles']}  ·  R = {r['resistentes']}",
+                     fontsize=9.5, color=COLOR_TINTA_2)
+    for ax in ejes[len(indices):]:
+        ax.set_visible(False)
+
+    fig.legend(handles=leyenda_caja(sim), loc="outside lower center", ncol=5, frameon=False, fontsize=10)
+    fig.suptitle("Evolución de la caja de Petri", fontsize=14, color=COLOR_TINTA)
+    return fig
+
+
+def animacion_caja(sim):
+    # Video: la caja a la izquierda y las curvas N_s(t), N_r(t) a la derecha
+    df = historial_a_dataframe(sim)
+    total = len(sim["estados"])
+    salto = max(1, int(np.ceil(total / MAX_CUADROS_VIDEO)))
+    cuadros = list(range(0, total, salto))
+    if cuadros[-1] != total - 1:
+        cuadros.append(total - 1)
+
+    fig, (ax_caja, ax_curvas) = plt.subplots(1, 2, figsize=(11, 5.2),
+                                             gridspec_kw={"width_ratios": [1, 1.15]})
+    fig.patch.set_facecolor("#fcfcfb")
+
+    imagen = dibujar_caja(ax_caja, sim["estados"][0])
+    ax_caja.legend(handles=leyenda_caja(sim), loc="upper center", bbox_to_anchor=(0.5, -0.02),
+                   ncol=3, frameon=False, fontsize=8)
+
+    # Curvas completas en tono tenue y la parte ya "recorrida" en color
+    t = df["tiempo_h"]
+    ax_curvas.plot(t, df["sensibles"], color=COLOR_SENSIBLE, alpha=0.15, linewidth=2)
+    ax_curvas.plot(t, df["resistentes"], color=COLOR_RESISTENTE, alpha=0.15, linewidth=2)
+    linea_s, = ax_curvas.plot([], [], color=COLOR_SENSIBLE, linewidth=2, label="Sensibles $N_s(t)$")
+    linea_r, = ax_curvas.plot([], [], color=COLOR_RESISTENTE, linewidth=2, label="Resistentes $N_r(t)$")
+    marcador = ax_curvas.axvline(0, color=COLOR_TENUE, linewidth=1)
+    ax_curvas.set_xlim(0, max(t.iloc[-1], 0.5))
+    ax_curvas.set_ylim(0, capacidad_maxima * 1.05)
+    ax_curvas.set_xlabel("Tiempo (h)", color=COLOR_TINTA_2, fontsize=9)
+    _estilo_panel(ax_curvas, "Número de bacterias", "Bacterias")
+    _leyenda(ax_curvas)
+    _marcar_dosis(ax_curvas, df)
+    ax_curvas.set_facecolor("#fcfcfb")
+
+    titulo = fig.suptitle("", fontsize=11, color=COLOR_TINTA)
+    contornos = []
+
+    def actualizar(k):
+        imagen.set_data(sim["estados"][k])
+        for c in contornos:
+            c.remove()
+        contornos[:] = dibujar_umbrales(ax_caja, sim["concentraciones"][k])
+        linea_s.set_data(t.iloc[:k + 1], df["sensibles"].iloc[:k + 1])
+        linea_r.set_data(t.iloc[:k + 1], df["resistentes"].iloc[:k + 1])
+        marcador.set_xdata([t.iloc[k]])
+        titulo.set_text(texto_instante(sim, k))
+        return [imagen, linea_s, linea_r, marcador, titulo]
+
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    anim = FuncAnimation(fig, actualizar, frames=cuadros, interval=1000 / CUADROS_POR_SEGUNDO,
+                         blit=False, repeat=True)
+    return fig, anim
+
+
+def guardar_mosaico(sim, carpeta=CARPETA_RESULTADOS):
+    # Guarda el mosaico de instantes de la caja (PNG)
+    carpeta.mkdir(exist_ok=True)
+    marca = datetime.now().strftime("%Y%m%d_%H%M%S")
+    ruta_mosaico = carpeta / f"caja_mosaico_{marca}.png"
+    fig = mosaico_caja(sim)
+    fig.savefig(ruta_mosaico, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return ruta_mosaico
+
+
+def guardar_video(sim, carpeta=CARPETA_RESULTADOS):
+    # Guarda el video de la evolución (MP4 si hay ffmpeg instalado; si no, GIF)
+    carpeta.mkdir(exist_ok=True)
+    marca = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    fig_video, anim = animacion_caja(sim)
+    if FFMpegWriter.isAvailable():
+        ruta_video = carpeta / f"caja_evolucion_{marca}.mp4"
+        escritor = FFMpegWriter(fps=CUADROS_POR_SEGUNDO)
+    else:
+        ruta_video = carpeta / f"caja_evolucion_{marca}.gif"
+        escritor = PillowWriter(fps=CUADROS_POR_SEGUNDO)
+
+    def progreso(i, n):
+        print(f"\r  Generando video: cuadro {i + 1} de {n}", end="", flush=True)
+
+    anim.save(ruta_video, writer=escritor, dpi=90, progress_callback=progreso)
+    print()
+    plt.close(fig_video)
+    return ruta_video
+
+
+# ---------------------------------------------------------------------------
 # Menú interactivo
 # ---------------------------------------------------------------------------
 
@@ -412,6 +762,17 @@ def pedir_numero(mensaje, actual, tipo=float, minimo=0):
             print(f"  Debe ser mayor o igual a {minimo}.")
             continue
         return valor
+
+
+def pedir_si_no(mensaje):
+    # Pregunta de sí o no; con Enter se toma como "no"
+    while True:
+        texto = input(f"{mensaje} (s/n) [n]: ").strip().lower()
+        if texto in ("", "n", "no"):
+            return False
+        if texto in ("s", "si", "sí"):
+            return True
+        print("  Escribe 's' o 'n'.")
 
 
 def pedir_modo(actual):
@@ -470,7 +831,9 @@ def menu():
         print("¿Qué quieres hacer?")
         print("  1) Continuar (agregar más tiempo y/o más antibiótico)")
         print("  2) Reiniciar con nuevos parámetros")
-        print("  3) Salir")
+        print("  3) Ver gráficas (opción de guardar CSV + PNG)")
+        print("  4) Ver la caja y su evolución (opción de guardar imagen + video)")
+        print("  5) Salir")
         opcion = input("Opción: ").strip()
 
         if opcion == "1":
@@ -494,6 +857,41 @@ def menu():
             mostrar_resultados(sim, desde)
 
         elif opcion == "3":
+            # Primero se muestran; solo se guardan si el usuario lo pide
+            fig = graficar(sim)
+            print("Cierra la ventana de la gráfica para continuar.")
+            plt.show()
+            plt.close(fig)
+
+            if pedir_si_no("¿Guardar la tabla (CSV) y las gráficas (PNG)?"):
+                ruta_csv, ruta_png = guardar_resultados(sim)
+                print(f"Tabla guardada en:     {ruta_csv}")
+                print(f"Gráficas guardadas en: {ruta_png}")
+            else:
+                print("No se guardó nada.")
+
+        elif opcion == "4":
+            # Se muestran el estado actual, el mosaico y la animación (sin guardar)
+            fig_caja = mostrar_caja(sim)
+            fig_mosaico = mosaico_caja(sim)
+            fig_video, anim = animacion_caja(sim)  # "anim" debe existir mientras la ventana esté abierta
+            print("Se abrieron 3 ventanas (estado actual, mosaico y animación).")
+            print("Ciérralas para continuar.")
+            plt.show()
+            for fig in (fig_caja, fig_mosaico, fig_video):
+                plt.close(fig)
+
+            guardo_algo = False
+            if pedir_si_no("¿Guardar el mosaico de la caja (PNG)?"):
+                print(f"Mosaico guardado en: {guardar_mosaico(sim)}")
+                guardo_algo = True
+            if pedir_si_no("¿Guardar el video de la evolución?"):
+                print(f"Video guardado en:   {guardar_video(sim)}")
+                guardo_algo = True
+            if not guardo_algo:
+                print("No se guardó nada.")
+
+        elif opcion == "5":
             print("Fin de la simulación.")
             return sim
 
