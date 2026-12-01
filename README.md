@@ -285,7 +285,9 @@ En cada paso se aplican, en este orden:
 
 1. **Muerte.** Cada bacteria muere con probabilidad
 
-   $$p_m = \mu_0 + (1-\mu_0)\,\mu_{max}\,E(C)$$
+   ```math
+   p_m = \mu_0 + (1-\mu_0)\,\mu_{max}\,E(C)
+   ```
 
    donde μ₀ es la muerte natural, μ_max la muerte máxima causada por el
    antibiótico y E(C) el efecto del antibiótico en su celda.
@@ -293,7 +295,9 @@ En cada paso se aplican, en este orden:
 2. **Reproducción.** Las sobrevivientes se recorren en **orden aleatorio**
    (actualización asíncrona). Cada una intenta dividirse con probabilidad
 
-   $$p_b = b_i\,\bigl(1-E(C)\bigr), \qquad b_R = b_S\,(1-c)$$
+   ```math
+   p_b = b_i\,\bigl(1-E(C)\bigr), \qquad b_R = b_S\,(1-c)
+   ```
 
    donde *c* es el costo de fitness. Si tiene al menos una vecina vacía, la hija
    ocupa una elegida al azar; si está rodeada, no se divide (**competencia por
@@ -305,17 +309,23 @@ En cada paso se aplican, en este orden:
 4. **Transferencia horizontal.** Una sensible con *k* vecinas resistentes se
    vuelve resistente con probabilidad
 
-   $$p_t = 1-(1-\tau)^k$$
+   ```math
+   p_t = 1-(1-\tau)^k
+   ```
 
 5. **Degradación del antibiótico.**
 
-   $$C(t+\Delta t) = C(t)\cdot 2^{-\Delta t / t_{1/2}}$$
+   ```math
+   C(t+\Delta t) = C(t)\cdot 2^{-\Delta t / t_{1/2}}
+   ```
 
 ### 2.4 Efecto del antibiótico
 
 El efecto se modela con una **curva de Hill** (modelo farmacodinámico E<sub>max</sub>) [7]:
 
-$$E(C) = \frac{C^h}{C^h + \text{CMI}^h}$$
+```math
+E(C) = \frac{C^h}{C^h + \text{CMI}^h}
+```
 
 E vale 0 sin antibiótico, 0.5 cuando la concentración es igual a la CMI y tiende a
 1 a concentraciones altas. Cada tipo usa su propia CMI. El antibiótico actúa de dos
@@ -324,7 +334,7 @@ formas: **frena la división** (efecto bacteriostático) y **aumenta la muerte**
 **Distribución espacial:**
 
 - **Uniforme:** la misma concentración C₀ en toda la caja.
-- **Disco:** perfil gaussiano desde el centro, $C(d) = C_0\, e^{-d^2/(2\sigma^2)}$,
+- **Disco:** perfil gaussiano desde el centro, $`C(d) = C_0\, e^{-d^2/(2\sigma^2)}`$,
   donde *d* es la distancia al centro y σ = 12 celdas.
 
 Si se agregan dosis nuevas, se **suman** a la concentración que queda.
@@ -334,13 +344,17 @@ Si se agregan dosis nuevas, se **suman** a la concentración que queda.
 Una población disminuye cuando mueren más bacterias de las que nacen. Igualando
 nacimientos y muertes (con espacio libre):
 
-$$b_i\,(1-E^*) = \mu_0 + (1-\mu_0)\,\mu_{max}\,E^*
+```math
+b_i\,(1-E^*) = \mu_0 + (1-\mu_0)\,\mu_{max}\,E^*
 \quad\Rightarrow\quad
-E^* = \frac{b_i - \mu_0}{b_i + (1-\mu_0)\,\mu_{max}}$$
+E^* = \frac{b_i - \mu_0}{b_i + (1-\mu_0)\,\mu_{max}}
+```
 
 y despejando de la curva de Hill:
 
-$$C^* = \text{CMI}\left(\frac{E^*}{1-E^*}\right)^{1/h}$$
+```math
+C^* = \text{CMI}\left(\frac{E^*}{1-E^*}\right)^{1/h}
+```
 
 | Tipo | E* | C* (µg/mL) | C* / CMI |
 |---|---|---|---|
