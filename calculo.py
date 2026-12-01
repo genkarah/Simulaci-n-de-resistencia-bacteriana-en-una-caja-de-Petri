@@ -37,6 +37,13 @@ prob_reproduccion_resistente = prob_reproduccion_sensible * (1 - costo_fitness)
 prob_muerte_natural = 0.02  # muerte basal por paso, aun sin antibiótico
 
 
+# Parámetros de adquisición de resistencia (sensible -> resistente)
+# Valores aumentados respecto a la realidad para que los eventos se vean en una caja de 2500 celdas.
+
+prob_mutacion = 1e-3         # por división de una sensible: la hija nace resistente (mutación en el ribosoma)
+prob_transferencia = 5e-4    # por paso y por cada vecina resistente: la sensible recibe el gen erm(B)/mef(A) (conjugación, transposón Tn916)
+
+
 # Parámetros del antibiótico (eritromicina), concentraciones en µg/mL
 
 dosis_inicial = 1.0          # concentración aplicada al inicio
@@ -168,6 +175,16 @@ def vecinos_vacios(caja, i, j):
     return vacios
 
 
+def contar_vecinos(mascara):
+    # Para cada celda, cuántas de sus 8 vecinas cumplen la máscara (bordes sin vecinos)
+    relleno = np.pad(mascara.astype(int), 1)
+    filas, columnas = mascara.shape
+    total = np.zeros((filas, columnas), dtype=int)
+    for di, dj in VECINDAD_MOORE:
+        total += relleno[1 + di:1 + di + filas, 1 + dj:1 + dj + columnas]
+    return total
+
+
 def paso_de_tiempo(caja, concentracion, rng):
 
     # Efecto del antibiótico en cada celda según el tipo de bacteria
@@ -188,6 +205,7 @@ def paso_de_tiempo(caja, concentracion, rng):
     ocupadas = np.argwhere(nueva != VACIO)
     rng.shuffle(ocupadas)
 
+    mutaciones = 0
     for i, j in ocupadas:
         tipo = nueva[i, j]
         p = prob_base[tipo] * (1 - efecto[i, j])
@@ -196,9 +214,22 @@ def paso_de_tiempo(caja, concentracion, rng):
             vacios = vecinos_vacios(nueva, i, j)
             if vacios:
                 ni, nj = vacios[rng.integers(len(vacios))]
-                nueva[ni, nj] = tipo
+                hija = tipo
+                # 3) Mutación: al copiar su ADN, una sensible puede tener una hija resistente
+                if tipo == SENSIBLE and rng.random() < prob_mutacion:
+                    hija = RESISTENTE
+                    mutaciones += 1
+                nueva[ni, nj] = hija
 
-    return nueva
+    # 4) Transferencia horizontal: una sensible en contacto con resistentes puede
+    #    recibir el gen de resistencia; con k vecinas resistentes: 1 - (1 - p)^k
+    k = contar_vecinos(nueva == RESISTENTE)
+    p_transferencia = 1 - (1 - prob_transferencia) ** k
+    reciben = (nueva == SENSIBLE) & (rng.random(caja.shape) < p_transferencia)
+    nueva[reciben] = RESISTENTE
+
+    eventos = {"mutaciones": mutaciones, "transferencias": int(reciben.sum())}
+    return nueva, eventos
 
 
 def contar(caja):
@@ -215,6 +246,8 @@ def registro_actual(sim):
         "tiempo_h": sim["paso"] * minutos_por_paso / 60,
         **contar(sim["caja"]),
         "conc_media": float(sim["concentracion"].mean()),
+        "mutaciones_acum": sim["mutaciones"],          # eventos acumulados desde t = 0
+        "transferencias_acum": sim["transferencias"],
     }
 
 
@@ -236,6 +269,8 @@ def nueva_simulacion(Ns, Nr, dosis, modo):
         "concentraciones": [],              # concentración en cada paso
         "historial": [],                    # conteos en cada paso
         "dosis_aplicadas": [],              # (paso, dosis, modo)
+        "mutaciones": 0,                    # sensibles -> resistentes por mutación
+        "transferencias": 0,                # sensibles -> resistentes por transferencia
     }
     agregar_antibiotico(sim, dosis, modo)
     sim["concentraciones"].append(sim["concentracion"].copy())
@@ -252,7 +287,9 @@ def agregar_antibiotico(sim, dosis, modo):
 
 def avanzar(sim, pasos):
     for _ in range(pasos):
-        sim["caja"] = paso_de_tiempo(sim["caja"], sim["concentracion"], sim["rng"])
+        sim["caja"], eventos = paso_de_tiempo(sim["caja"], sim["concentracion"], sim["rng"])
+        sim["mutaciones"] += eventos["mutaciones"]
+        sim["transferencias"] += eventos["transferencias"]
         sim["concentracion"] = degradar_antibiotico(sim["concentracion"])
         sim["paso"] += 1
 
@@ -280,10 +317,11 @@ def mostrar_tabla(historial, max_filas=16):
         filas_mostrar.append(historial[-1])
 
     print(f"{'Paso':>4} {'Tiempo (h)':>10} {'Sensibles':>10} {'Resistentes':>12} "
-          f"{'Vacíos':>7} {'% Resist.':>9} {'Antib. (µg/mL)':>15}")
+          f"{'Vacíos':>7} {'% Resist.':>9} {'Antib. (µg/mL)':>15} {'Mut.':>5} {'Transf.':>7}")
     for r in filas_mostrar:
         print(f"{r['paso']:>4} {r['tiempo_h']:>10.1f} {r['sensibles']:>10} {r['resistentes']:>12} "
-              f"{r['vacios']:>7} {porcentaje_resistentes(r):>8.1f}% {r['conc_media']:>15.3f}")
+              f"{r['vacios']:>7} {porcentaje_resistentes(r):>8.1f}% {r['conc_media']:>15.3f} "
+              f"{r['mutaciones_acum']:>5} {r['transferencias_acum']:>7}")
 
 
 def mostrar_umbrales(concentracion):
@@ -330,6 +368,8 @@ def mostrar_resultados(sim, desde_paso):
         print(f" Dosis aplicadas: {dosis}")
     else:
         print(" Dosis aplicadas: ninguna")
+    print(f" Nuevas resistentes por mutación:      {fin['mutaciones_acum'] - inicio['mutaciones_acum']:>5}")
+    print(f" Nuevas resistentes por transferencia: {fin['transferencias_acum'] - inicio['transferencias_acum']:>5}")
 
     mostrar_umbrales(sim["concentracion"])
 
@@ -338,6 +378,8 @@ def mostrar_resultados(sim, desde_paso):
         print(" -> La caja quedó estéril: ambas poblaciones se extinguieron.")
     elif fin["sensibles"] == 0:
         print(" -> Las sensibles se extinguieron: solo sobreviven resistentes.")
+    elif fin["resistentes"] == 0 and inicio["resistentes"] == 0:
+        print(" -> No hay resistentes (ninguna mutación o transferencia sobrevivió).")
     elif fin["resistentes"] == 0:
         print(" -> Las resistentes se extinguieron.")
     elif porcentaje_resistentes(fin) > 50:
@@ -413,6 +455,8 @@ def menu():
     print(f"Concentración crítica: sensibles = "
           f"{concentracion_critica(prob_reproduccion_sensible, CMI_SENSIBLE):.3f} µg/mL | resistentes = "
           f"{concentracion_critica(prob_reproduccion_resistente, CMI_RESISTENTE):.3f} µg/mL")
+    print(f"Prob. de mutación por división = {prob_mutacion} | "
+          f"prob. de transferencia por vecina resistente = {prob_transferencia}")
     print("Presiona Enter para conservar el valor entre corchetes.")
 
     Ns, Nr, horas, dosis, modo = pedir_parametros_iniciales(Ns, Nr, horas, dosis, modo)
