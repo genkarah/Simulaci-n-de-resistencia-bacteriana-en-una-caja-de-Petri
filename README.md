@@ -28,6 +28,10 @@ En desarrollo.
 Módulo 1: configuración del entorno y construcción de
 una matriz para representar la caja de Petri.
 
+Módulo 2: se implemento el paso del tiempo para calcuar que las bacterias se dividan con su probabilidad asignada en un espacio vacio que tengan a un lado de ellas al azar.
+
+Tambien se guarda el estado de cada paso de tiempo guardando el historial con el tiempo y los conteos de las bacterias
+
 ## Nota
 
 Simulación con fines educativos. No pretende predecir
