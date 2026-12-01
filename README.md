@@ -32,6 +32,7 @@ Módulo 2: se implemento el paso del tiempo para calcuar que las bacterias se di
 
 Tambien se guarda el estado de cada paso de tiempo guardando el historial con el tiempo y los conteos de las bacterias
 
+Modulo 3: Factor del antibiótico, menu y concentracion critica
 ## Nota
 
 Simulación con fines educativos. No pretende predecir
