@@ -13,7 +13,7 @@ Proyecto educativo de la materia de Modelado y Simulación, desarrollado en Pyth
 
 ## Contenido
 
-- [Autores]
+- [Autores](#autores)
 - [Contacto](#contacto)
 - [Licencia](#licencia)
 - [Instalación y ejecución](#instalación-y-ejecución)
@@ -32,14 +32,14 @@ Proyecto educativo de la materia de Modelado y Simulación, desarrollado en Pyth
 R. Kasandra Cortizo R.
 
 - **Materia:** Modelado y Simulación
-- **Institución:** [UNAM]
-- **Fecha:** [última actualización 30/11/26]
+- **Institución:** UNAM
+- **Fecha:** última actualización 30/11/26
 
 ## Contacto
 
 - GitHub: [genkarah](https://github.com/genkarah)
 - Dudas, errores o sugerencias: abre un *issue* en
-  [la pestaña Issues del repositorio](https://github.com/genkarah/Simulaci-n-de-resistencia-bacteriana-en-una-caja-de-Petri/issues).
+  (https://github.com/genkarah/Simulaci-n-de-resistencia-bacteriana-en-una-caja-de-Petri/issues).
 
 ## Licencia
 
